@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_implemented">Implemented</string>
+    <string name="status_partial">Partially implemented</string>
+    <string name="status_planned">Planned</string>
+    <string name="status_not_supported">Not supported</string>
+</resources>

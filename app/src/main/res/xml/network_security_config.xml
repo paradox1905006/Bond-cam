@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext HTTP and no user-installed CAs. Phase 2 decides how to handle LAN cameras
+     that only offer cleartext ONVIF, with an explicit per-camera opt-in. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
