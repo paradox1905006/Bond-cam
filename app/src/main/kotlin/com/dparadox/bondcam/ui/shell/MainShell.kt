@@ -9,6 +9,22 @@ import androidx.compose.foundation.background
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.ExitTransition
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
@@ -45,6 +61,7 @@ import com.dparadox.bondcam.ui.events.EventsScreen
 import com.dparadox.bondcam.ui.gallery.DownloadsScreen
 import com.dparadox.bondcam.ui.gallery.GalleryScreen
 import com.dparadox.bondcam.ui.gallery.PlayerScreen
+import com.dparadox.bondcam.ui.stream.StreamScreen
 import com.dparadox.bondcam.ui.components.LocalOnBack
 import com.dparadox.bondcam.ui.queue.QueueScreen
 import com.dparadox.bondcam.ui.settings.SettingsScreen
@@ -74,11 +91,13 @@ private object Routes {
     const val CAMERA_EDIT = "camera_edit/{id}"
     const val CAMERA_PREVIEW = "camera_preview/{id}"
     const val PLAYER = "player/{fileId}"
+    const val STREAM = "stream/{fileId}"
     fun settingsSection(s: SettingsSection) = "settings/${s.name}"
     fun camera(id: Long) = "camera/$id"
     fun cameraEdit(id: Long) = "camera_edit/$id"
     fun cameraPreview(id: Long) = "camera_preview/$id"
     fun player(fileId: String) = "player/$fileId"
+    fun stream(fileId: String) = "stream/$fileId"
 }
 
 private const val NAV_FADE_MS = 140
@@ -124,6 +143,26 @@ fun MainShell(shellViewModel: ShellViewModel = hiltViewModel()) {
     // Only the five tabs show the navigation bar; every other screen is full screen with a back arrow.
     val showBars = currentDestination == null || TopLevelDestination.entries.any { isSelected(it) }
 
+    // The bar slides away while the list is scrolled down and comes back when it is scrolled up (or on another screen).
+    var barHidden by remember { mutableStateOf(false) }
+    val hideThresholdPx = with(LocalDensity.current) { 16.dp.toPx() }
+    val barScroll = remember(hideThresholdPx) {
+        object : NestedScrollConnection {
+            private var travelled = 0f
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+                // A change of direction starts counting again, so a small wobble does not flip the bar.
+                if ((dy < 0f) != (travelled < 0f)) travelled = 0f
+                travelled += dy
+                // The finger moves up (negative) while the list goes down.
+                if (travelled < -hideThresholdPx) barHidden = true else if (travelled > hideThresholdPx) barHidden = false
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(currentDestination?.route) { barHidden = false }
+
     Row(Modifier.fillMaxSize()) {
         if (useRail && showBars) {
             NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -141,18 +180,24 @@ fun MainShell(shellViewModel: ShellViewModel = hiltViewModel()) {
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (!useRail && showBars) {
-                    FloatingNavBar(
-                        selected = isSelected,
-                        onSelect = navigateTop,
-                        badgeFor = { if (it == TopLevelDestination.Events) unread else 0 },
-                    )
+                    AnimatedVisibility(
+                        visible = !barHidden,
+                        enter = slideInVertically { it } + expandVertically() + fadeIn(),
+                        exit = slideOutVertically { it } + shrinkVertically() + fadeOut(),
+                    ) {
+                        FloatingNavBar(
+                            selected = isSelected,
+                            onSelect = navigateTop,
+                            badgeFor = { if (it == TopLevelDestination.Events) unread else 0 },
+                        )
+                    }
                 }
             },
         ) { padding ->
             NavHost(
                 nav,
                 startDestination = TopLevelDestination.Dashboard.route,
-                modifier = Modifier.padding(padding),
+                modifier = Modifier.padding(padding).nestedScroll(barScroll),
                 // The default is a 700 ms cross-fade in which the old and the new screen are both half transparent and
                 // drawn on top of each other: that is the faint "ghost" of the previous screen's text. Instead the new
                 // screen fades in quickly over the old one, which stays solid underneath until it is gone.
@@ -172,7 +217,7 @@ fun MainShell(shellViewModel: ShellViewModel = hiltViewModel()) {
                 screen(TopLevelDestination.Cameras.route) {
                     CameraListScreen(onAdd = { nav.navigate(Routes.cameraEdit(0)) }, onOpen = { nav.navigate(Routes.camera(it)) })
                 }
-                screen(TopLevelDestination.Gallery.route) { GalleryScreen(onOpen = { nav.navigate(Routes.player(it)) }) }
+                screen(TopLevelDestination.Gallery.route) { GalleryScreen(onOpen = { nav.navigate(Routes.player(it)) }, onStream = { nav.navigate(Routes.stream(it)) }) }
                 screen(TopLevelDestination.Events.route) { EventsScreen() }
                 screen(TopLevelDestination.Settings.route) {
                     SettingsScreen(
@@ -222,6 +267,7 @@ fun MainShell(shellViewModel: ShellViewModel = hiltViewModel()) {
                 screen(Routes.CAMERA_EDIT, idArg) { WithBack(nav) { CameraEditScreen(onDone = { nav.popBackStack() }) } }
                 screen(Routes.CAMERA_PREVIEW, idArg) { WithBack(nav) { LivePreviewScreen() } }
                 screen(Routes.PLAYER, listOf(navArgument("fileId") { type = NavType.StringType })) { WithBack(nav) { PlayerScreen() } }
+                screen(Routes.STREAM, listOf(navArgument("fileId") { type = NavType.StringType })) { WithBack(nav) { StreamScreen() } }
             }
         }
     }

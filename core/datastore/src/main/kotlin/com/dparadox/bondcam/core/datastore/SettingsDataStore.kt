@@ -68,6 +68,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         val RISK_ACK = booleanPreferencesKey("telegram_risk_ack")
         val ROLE = stringPreferencesKey("device_role")
         val HEARTBEAT_MIN = intPreferencesKey("heartbeat_minutes")
+        val STREAM_LAN = booleanPreferencesKey("stream_on_lan")
         val LAST_ORIG = longPreferencesKey("last_original_bytes")
         val LAST_COMP = longPreferencesKey("last_compressed_bytes")
         val STATUS_MSG = longPreferencesKey("status_message_id")
@@ -112,6 +113,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             telegramRiskAcknowledged = this[K.RISK_ACK] ?: d.telegramRiskAcknowledged,
             deviceRole = this[K.ROLE]?.let { n -> DeviceRole.entries.firstOrNull { it.name == n } } ?: d.deviceRole,
             heartbeatMinutes = this[K.HEARTBEAT_MIN] ?: d.heartbeatMinutes,
+            streamOnLan = this[K.STREAM_LAN] ?: d.streamOnLan,
             lastOriginalBytes = this[K.LAST_ORIG] ?: d.lastOriginalBytes,
             lastCompressedBytes = this[K.LAST_COMP] ?: d.lastCompressedBytes,
             statusMessageId = this[K.STATUS_MSG] ?: d.statusMessageId,
@@ -153,6 +155,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         this[K.RISK_ACK] = s.telegramRiskAcknowledged
         this[K.ROLE] = s.deviceRole.name
         this[K.HEARTBEAT_MIN] = s.heartbeatMinutes
+        this[K.STREAM_LAN] = s.streamOnLan
         this[K.LAST_ORIG] = s.lastOriginalBytes
         this[K.LAST_COMP] = s.lastCompressedBytes
         this[K.STATUS_MSG] = s.statusMessageId

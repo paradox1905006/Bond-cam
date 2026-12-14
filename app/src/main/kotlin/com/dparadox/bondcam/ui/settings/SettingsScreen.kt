@@ -30,6 +30,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dparadox.bondcam.BuildConfig
 import com.dparadox.bondcam.R
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Compress
@@ -213,6 +214,15 @@ fun SettingsScreen(
                     Icons.Outlined.Lock, scheme.primary, stringResource(R.string.settings_security),
                     stringResource(if (s.appLockEnabled) R.string.sum_lock_on else R.string.sum_lock_off),
                     onClick = { onSection(SettingsSection.SECURITY) },
+                )
+            }
+
+            SectionLabel(stringResource(R.string.settings_group_stream))
+            ProtoCard(Modifier.fillMaxWidth()) {
+                SettingsRow(
+                    Icons.Outlined.Cast, scheme.primary, stringResource(R.string.settings_stream_lan), stringResource(R.string.settings_stream_lan_sub),
+                    divider = false,
+                    trailing = { ProtoSwitch(s.streamOnLan) { v -> viewModel.update { it.copy(streamOnLan = v) } } },
                 )
             }
 

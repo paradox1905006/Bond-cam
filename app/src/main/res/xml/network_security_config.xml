@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No cleartext HTTP and no user-installed CAs. Phase 2 decides how to handle LAN cameras
-     that only offer cleartext ONVIF, with an explicit per-camera opt-in. -->
+<!-- No cleartext HTTP and no user-installed CAs, with one exception: the phone talking to itself.
+     The in-app player reads streamed recordings from BondCam's own server on 127.0.0.1 (see StreamServer).
+     Nothing else is allowed cleartext. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
 </network-security-config>

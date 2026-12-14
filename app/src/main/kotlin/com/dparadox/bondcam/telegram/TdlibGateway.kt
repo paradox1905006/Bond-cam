@@ -7,6 +7,8 @@ import com.dparadox.bondcam.core.model.AuthState
 import com.dparadox.bondcam.core.model.ChatInfo
 import com.dparadox.bondcam.core.model.ForumTopic
 import com.dparadox.bondcam.core.model.RemoteDocument
+import com.dparadox.bondcam.core.model.RemoteStream
+import com.dparadox.bondcam.core.model.RemoteVideo
 import com.dparadox.bondcam.core.model.SentMessage
 import com.dparadox.bondcam.core.model.TelegramException
 import com.dparadox.bondcam.core.model.TelegramGateway
@@ -521,6 +523,68 @@ class TdlibGateway(private val context: Context) : TelegramGateway {
         } finally {
             progress.remove(fileId)
         }
+    }
+
+    override suspend fun openStream(chatId: Long, messageId: Long): RemoteStream {
+        val msg = request("getMessage") { put("chat_id", chatId); put("message_id", messageId) }
+        val file = fileOf(msg) ?: throw TelegramException.NotFound("Message has no video")
+        val handle = file.optInt("id", 0)
+        val size = file.optLong("size", 0L).takeIf { it > 0 } ?: file.optLong("expected_size", 0L)
+        if (handle == 0 || size <= 0) throw TelegramException.NotFound("The video size is not known yet")
+        val content = msg.optJSONObject("content")
+        val mime = content?.optJSONObject("video")?.optString("mime_type")?.takeIf { it.isNotEmpty() }
+            ?: content?.optJSONObject("document")?.optString("mime_type")?.takeIf { it.isNotEmpty() }
+            ?: "video/mp4"
+        return RemoteStream(handle, size, mime)
+    }
+
+    override suspend fun searchVideos(chatId: Long, query: String, limit: Int): List<RemoteVideo> {
+        val out = mutableListOf<RemoteVideo>()
+        var from = 0L
+        while (out.size < limit) {
+            val r = request("searchChatMessages") {
+                put("chat_id", chatId)
+                put("query", query)
+                put("from_message_id", from)
+                put("offset", 0)
+                put("limit", minOf(100, limit - out.size))
+                put("filter", JSONObject().put("@type", "searchMessagesFilterVideo"))
+            }
+            val arr = r.optJSONArray("messages") ?: break
+            if (arr.length() == 0) break
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val video = m.optJSONObject("content")?.optJSONObject("video") ?: continue
+                out += RemoteVideo(
+                    message = toSent(m, 0L),
+                    caption = contentText(m),
+                    sizeBytes = video.optJSONObject("video")?.optLong("size") ?: 0L,
+                    durationSeconds = video.optInt("duration"),
+                )
+            }
+            val next = r.optLong("next_from_message_id", 0L)
+            if (next == 0L) break
+            from = next
+        }
+        return out
+    }
+
+    override suspend fun readStream(fileHandle: Int, offset: Long, count: Int): ByteArray {
+        // Ask TDLib for exactly this range (it waits until the range is in its cache), then read it back.
+        request("downloadFile", TRANSFER_TIMEOUT_MS) {
+            put("file_id", fileHandle)
+            put("priority", 32)
+            put("offset", offset)
+            put("limit", count.toLong())
+            put("synchronous", true)
+        }
+        val part = request("readFilePart", TRANSFER_TIMEOUT_MS) {
+            put("file_id", fileHandle)
+            put("offset", offset)
+            put("count", count)
+        }
+        val data = part.optString("data")
+        return if (data.isEmpty()) ByteArray(0) else java.util.Base64.getDecoder().decode(data)
     }
 
     override suspend fun messageEditOrSendDate(chatId: Long, messageId: Long): Long? {

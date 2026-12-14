@@ -80,6 +80,23 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.dparadox.bondcam.R
+import kotlinx.coroutines.flow.first
+import com.dparadox.bondcam.stream.remoteStreamId
+import com.dparadox.bondcam.logic.CaptionBuilder
+import com.dparadox.bondcam.core.model.TelegramGateway
+import com.dparadox.bondcam.core.model.RemoteVideo
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
+import kotlinx.coroutines.flow.map
+import com.dparadox.bondcam.ui.stream.copyLink
+import com.dparadox.bondcam.ui.components.ProtoSwitch
+import com.dparadox.bondcam.ui.components.ProtoCard
+import com.dparadox.bondcam.ui.components.HeaderPill
+import com.dparadox.bondcam.stream.StreamManager
+import com.dparadox.bondcam.core.datastore.SettingsDataStore
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.text.selection.SelectionContainer
 import com.dparadox.bondcam.ui.components.TabHeader
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,14 +136,102 @@ import kotlinx.coroutines.withContext
 
 // ------------------------------------------------------------------ gallery
 
+/** One video that is in Telegram but not listed on this phone. [id] is the stream id. */
+data class RemoteFootage(
+    val id: String,
+    val title: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val sizeBytes: Long,
+    val hashtags: List<String>,
+)
+
+sealed interface RemoteState {
+    data object Idle : RemoteState
+    data object Loading : RemoteState
+    data object Done : RemoteState
+    data object NoGroup : RemoteState
+    data class Error(val message: String) : RemoteState
+}
+
 @HiltViewModel
 class GalleryViewModel @Inject constructor(
     private val recordings: RecordingDao,
     cameras: CameraDao,
     private val deleter: RecordingDeleter,
     private val downloader: FileDownloader,
+    private val streams: StreamManager,
+    private val settingsStore: SettingsDataStore,
+    private val gateway: TelegramGateway,
 ) : ViewModel() {
     val cameraFilter = MutableStateFlow(0L)
+
+    /** Whether other devices on the same Wi-Fi may watch (the stream-on-Wi-Fi switch). */
+    val streamOnLan: StateFlow<Boolean> = settingsStore.settings.map { it.streamOnLan }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** The address of the recordings list for a browser on the same Wi-Fi, when sharing is on. */
+    val lanUrl = MutableStateFlow<String?>(null)
+
+    fun canStream(f: RecordingFileEntity): Boolean = streams.canStream(f)
+
+    // ---- footage that is in Telegram but has no row on this phone (another phone, or before a reinstall)
+
+    val remote = MutableStateFlow<List<RemoteFootage>>(emptyList())
+    val remoteState = MutableStateFlow<RemoteState>(RemoteState.Idle)
+
+    fun clearRemote() { remote.value = emptyList(); remoteState.value = RemoteState.Idle }
+
+    /**
+     * Looks in the Telegram group for videos matching one of [queries] (a camera hashtag, or "" for every video). Footage
+     * that is already listed on this phone is left out. Nothing is downloaded.
+     */
+    fun fetchTelegram(queries: List<String>) {
+        remoteState.value = RemoteState.Loading
+        viewModelScope.launch {
+            try {
+                val settings = settingsStore.settings.first()
+                val chat = if (settings.primaryChatId != 0L) settings.primaryChatId else settings.backupChatId
+                if (chat == 0L) {
+                    remoteState.value = RemoteState.NoGroup
+                    return@launch
+                }
+                val known = files.value.flatMap { f ->
+                    listOfNotNull(
+                        f.primaryChatId?.let { c -> f.primaryMessageId?.let { m -> c to m } },
+                        f.backupChatId?.let { c -> f.backupMessageId?.let { m -> c to m } },
+                    )
+                }.toHashSet()
+                val found = LinkedHashMap<Long, RemoteVideo>()
+                for (q in queries) {
+                    for (v in gateway.searchVideos(chat, q, FETCH_LIMIT)) found[v.message.messageId] = v
+                }
+                remote.value = found.values
+                    .filter { (it.message.chatId to it.message.messageId) !in known }
+                    .sortedByDescending { it.message.dateSeconds }
+                    .map { toFootage(it) }
+                remoteState.value = RemoteState.Done
+            } catch (e: Exception) {
+                remoteState.value = RemoteState.Error(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    private fun toFootage(v: RemoteVideo): RemoteFootage {
+        val machine = CaptionBuilder.parseMachineLine(v.caption)
+        val first = v.caption.lineSequence().firstOrNull().orEmpty()
+        val title = first.split(' ').filterNot { it.startsWith("#") }.joinToString(" ").trim().ifEmpty { "Telegram" }
+        val start = machine?.startMillis ?: (v.message.dateSeconds * 1000)
+        val end = machine?.endMillis ?: (start + v.durationSeconds * 1000L)
+        val tags = Regex("#[\\p{L}\\p{N}_]+").findAll(first).map { it.value }.toList()
+        return RemoteFootage(remoteStreamId(v.message.chatId, v.message.messageId), title, start, end, v.sizeBytes, tags)
+    }
+
+    private companion object {
+        const val FETCH_LIMIT = 150
+    }
+    fun setStreamOnLan(on: Boolean) { viewModelScope.launch { settingsStore.update { it.copy(streamOnLan = on) } } }
+    fun refreshLanUrl() { viewModelScope.launch { lanUrl.value = runCatching { streams.lanIndexUrl() }.getOrNull() } }
     val cameras: StateFlow<List<CameraEntity>> = cameras.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -164,12 +269,17 @@ class GalleryViewModel @Inject constructor(
 }
 
 @Composable
-fun GalleryScreen(onOpen: (String) -> Unit, viewModel: GalleryViewModel = hiltViewModel()) {
+fun GalleryScreen(onOpen: (String) -> Unit, onStream: (String) -> Unit, viewModel: GalleryViewModel = hiltViewModel()) {
     val files by viewModel.files.collectAsStateWithLifecycle()
     val cams by viewModel.cameras.collectAsStateWithLifecycle()
     val filter by viewModel.cameraFilter.collectAsStateWithLifecycle()
     val pendingDelete by viewModel.pendingDelete.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val streamOnLan by viewModel.streamOnLan.collectAsStateWithLifecycle()
+    val lanUrl by viewModel.lanUrl.collectAsStateWithLifecycle()
+    val remote by viewModel.remote.collectAsStateWithLifecycle()
+    val remoteState by viewModel.remoteState.collectAsStateWithLifecycle()
+    var streamMode by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val dayFormat = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
@@ -181,6 +291,8 @@ fun GalleryScreen(onOpen: (String) -> Unit, viewModel: GalleryViewModel = hiltVi
         }
     }
     pendingDelete?.let { DeleteDialog(it, onConfirm = viewModel::confirmDelete, onDismiss = viewModel::cancelDelete) }
+    // With stream mode on and sharing on, make sure the server runs and the link is current.
+    LaunchedEffect(streamMode, streamOnLan) { if (streamMode) viewModel.refreshLanUrl() }
 
     var mode by rememberSaveable { mutableIntStateOf(0) }
     val shown = remember(files, mode) {
@@ -190,24 +302,99 @@ fun GalleryScreen(onOpen: (String) -> Unit, viewModel: GalleryViewModel = hiltVi
             else -> files
         }
     }
+    // What Telegram is asked for follows the chosen chip: every video, or one camera's hashtag (the new #frontgate tag and
+    // the older #cam_front_gate one). "Kept" is a mark on this phone, so Telegram has nothing for it.
+    val remoteQueries: List<String>? = when {
+        mode == 1 -> null
+        filter != 0L -> cams.firstOrNull { it.id == filter }?.let {
+            listOf("#" + CaptionBuilder.cameraTag(it.name, it.id), "#cam_" + CaptionBuilder.slug(it.name))
+        }
+        else -> listOf("")
+    }
+    // Once footage has been fetched, changing the chip fetches again for the new choice.
+    LaunchedEffect(streamMode, mode, filter) {
+        if (!streamMode) viewModel.clearRemote()
+        else if (viewModel.remoteState.value !is RemoteState.Idle) {
+            if (remoteQueries != null) viewModel.fetchTelegram(remoteQueries) else viewModel.clearRemote()
+        }
+    }
     val localBytes = remember(files) { files.filter { hasLocalCopy(it) }.sumOf { it.sizeBytes } }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TabHeader(
             stringResource(R.string.nav_gallery),
             stringResource(R.string.gallery_sub, files.size, formatBytes(localBytes)),
+            action = {
+                HeaderPill(
+                    stringResource(R.string.gallery_stream),
+                    if (streamMode) Icons.Filled.Check else Icons.Outlined.PlayCircle,
+                    { streamMode = !streamMode },
+                )
+            },
         )
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { BondFilterChip(selected = mode == 0 && filter == 0L, onClick = { mode = 0; viewModel.cameraFilter.value = 0L }, label = { Text(stringResource(R.string.gallery_all)) }) }
-            item { BondFilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text(stringResource(R.string.gallery_filter_kept)) }) }
-            item { BondFilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text(stringResource(R.string.gallery_filter_not_uploaded)) }) }
-            if (cams.size > 1) {
+            if (streamMode) {
+                // Stream mode lists every camera by its saved name and the hashtag its footage is uploaded under.
+                item { BondFilterChip(selected = mode == 0 && filter == 0L, onClick = { mode = 0; viewModel.cameraFilter.value = 0L }, label = { Text(stringResource(R.string.gallery_all_cameras)) }) }
+                item { BondFilterChip(selected = mode == 1, onClick = { mode = 1; viewModel.cameraFilter.value = 0L }, label = { Text(stringResource(R.string.gallery_filter_kept)) }) }
                 items(cams, key = { it.id }) { c ->
-                    BondFilterChip(selected = filter == c.id, onClick = { viewModel.cameraFilter.value = c.id }, label = { Text(c.name) })
+                    BondFilterChip(
+                        selected = mode == 0 && filter == c.id,
+                        onClick = { mode = 0; viewModel.cameraFilter.value = c.id },
+                        label = { Text(c.name + "  #" + CaptionBuilder.cameraTag(c.name, c.id)) },
+                    )
+                }
+            } else {
+                item { BondFilterChip(selected = mode == 0 && filter == 0L, onClick = { mode = 0; viewModel.cameraFilter.value = 0L }, label = { Text(stringResource(R.string.gallery_all)) }) }
+                item { BondFilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text(stringResource(R.string.gallery_filter_kept)) }) }
+                item { BondFilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text(stringResource(R.string.gallery_filter_not_uploaded)) }) }
+                if (cams.size > 1) {
+                    items(cams, key = { it.id }) { c ->
+                        BondFilterChip(selected = filter == c.id, onClick = { viewModel.cameraFilter.value = c.id }, label = { Text(c.name) })
+                    }
                 }
             }
         }
-        if (shown.isEmpty()) {
+        if (streamMode) {
+            ProtoCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.gallery_stream_title), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.gallery_stream_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.gallery_stream_lan), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        ProtoSwitch(streamOnLan) { viewModel.setStreamOnLan(it) }
+                    }
+                    if (streamOnLan) {
+                        val url = lanUrl
+                        if (url != null) {
+                            SelectionContainer { Text(url, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily) }
+                            TextButton(onClick = { copyLink(context, url) }) { Text(stringResource(R.string.stream_copy)) }
+                        } else {
+                            Text(stringResource(R.string.gallery_stream_no_wifi), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { remoteQueries?.let { viewModel.fetchTelegram(it) } },
+                        enabled = remoteQueries != null && remoteState !is RemoteState.Loading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.gallery_fetch_telegram)) }
+                    when (val st = remoteState) {
+                        RemoteState.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(stringResource(R.string.gallery_fetching), style = MaterialTheme.typography.bodySmall)
+                        }
+                        RemoteState.Done -> Text(
+                            if (remote.isEmpty()) stringResource(R.string.gallery_fetch_none) else pluralStringResource(R.plurals.gallery_fetch_found, remote.size, remote.size),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        RemoteState.NoGroup -> Text(stringResource(R.string.gallery_fetch_no_group), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        is RemoteState.Error -> Text(stringResource(R.string.gallery_fetch_error) + " " + st.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        RemoteState.Idle -> if (mode == 1) Text(stringResource(R.string.gallery_fetch_kept_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (shown.isEmpty() && !(streamMode && remote.isNotEmpty())) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.gallery_empty), style = MaterialTheme.typography.bodyLarge)
             }
@@ -232,13 +419,77 @@ fun GalleryScreen(onOpen: (String) -> Unit, viewModel: GalleryViewModel = hiltVi
                         GalleryRow(
                             f = f,
                             timeFormat = timeFormat,
-                            onOpen = { onOpen(f.fileId) },
+                            streamMode = streamMode,
+                            canStream = viewModel.canStream(f),
+                            onOpen = {
+                                if (!streamMode) onOpen(f.fileId)
+                                else if (viewModel.canStream(f)) onStream(f.fileId)
+                                else Toast.makeText(context, context.getString(R.string.gallery_cannot_stream), Toast.LENGTH_SHORT).show()
+                            },
+                            onStream = { onStream(f.fileId) },
                             onTogglePin = { viewModel.togglePin(f) },
                             onSave = { viewModel.saveToPhone(f) },
                             onDelete = { viewModel.askDelete(f) },
                         )
                     }
                 }
+                if (streamMode && remote.isNotEmpty()) {
+                    item(key = "remote-head") {
+                        Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.gallery_from_telegram).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(pluralStringResource(R.plurals.gallery_videos, remote.size, remote.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    items(remote, key = { it.id }) { r ->
+                        TelegramRow(r, onClick = { onStream(r.id) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A video that is in Telegram but not on this phone. Tap to stream it. */
+@Composable
+private fun TelegramRow(r: RemoteFootage, onClick: () -> Unit) {
+    val shape = MaterialTheme.shapes.medium
+    val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(width = 96.dp, height = 64.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                dateTime.format(Date(r.startMillis)) + " \u2013 " + time.format(Date(r.endMillis)),
+                style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                r.title + (if (r.sizeBytes > 0) " \u00B7 " + formatBytes(r.sizeBytes) else ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+                Pill(stringResource(R.string.gallery_in_telegram), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary)
+                r.hashtags.firstOrNull()?.let { Pill(it, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }
@@ -247,13 +498,19 @@ fun GalleryScreen(onOpen: (String) -> Unit, viewModel: GalleryViewModel = hiltVi
 private fun hasLocalCopy(f: RecordingFileEntity): Boolean = !f.localDeleted && f.finalPath != null
 
 @Composable
-private fun RowMenu(file: RecordingFileEntity, onTogglePin: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit) {
+private fun RowMenu(file: RecordingFileEntity, canStream: Boolean, onStream: () -> Unit, onTogglePin: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.gallery_menu))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (canStream) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.gallery_stream)) },
+                    onClick = { open = false; onStream() },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(if (file.pinned) R.string.gallery_unpin else R.string.gallery_pin)) },
                 onClick = { open = false; onTogglePin() },
@@ -351,7 +608,10 @@ private fun Thumbnail(path: String?, duration: String) {
 private fun GalleryRow(
     f: RecordingFileEntity,
     timeFormat: DateFormat,
+    streamMode: Boolean,
+    canStream: Boolean,
     onOpen: () -> Unit,
+    onStream: () -> Unit,
     onTogglePin: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
@@ -407,7 +667,7 @@ private fun GalleryRow(
                     tint = if (f.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
             }
-            RowMenu(file = f, onTogglePin = onTogglePin, onSave = onSave, onDelete = onDelete)
+            RowMenu(file = f, canStream = canStream, onStream = onStream, onTogglePin = onTogglePin, onSave = onSave, onDelete = onDelete)
         }
     }
 }

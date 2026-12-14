@@ -51,6 +51,8 @@ data class AppSettings(
     val deviceRole: DeviceRole = DeviceRole.RECORDER,
     val heartbeatMinutes: Int = 10,
     /** Sizes of the most recent compressed upload (0 = none yet), shown on the dashboard and in Settings. */
+    /** Let other devices on the same Wi-Fi watch recordings in a browser. Off by default. */
+    val streamOnLan: Boolean = false,
     val lastOriginalBytes: Long = 0,
     val lastCompressedBytes: Long = 0,
     val statusMessageId: Long = 0,

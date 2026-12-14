@@ -139,7 +139,14 @@
     <string name="groups_use_primary">Use as primary</string>
     <string name="groups_use_backup">Use as backup</string>
     <string name="groups_strategy">Topic organization</string>
-    <string name="groups_topics_per_year">topics per year per camera</string>
+    <plurals name="groups_topics_year_total">
+        <item quantity="one">%d topic per year in total</item>
+        <item quantity="other">%d topics per year in total</item>
+    </plurals>
+    <plurals name="groups_topics_year_per_camera">
+        <item quantity="one">%d topic per year per camera</item>
+        <item quantity="other">%d topics per year per camera</item>
+    </plurals>
     <string name="strategy_camera_day">One topic per camera per day</string>
     <string name="strategy_camera_month">One topic per camera per month</string>
     <string name="strategy_day_all">One topic per day for all cameras</string>
@@ -646,4 +653,35 @@
     <string name="seg_theme_dark">Dark</string>
     <string name="seg_theme_amoled">AMOLED</string>
     <string name="seg_minutes">%1$d min</string>
+    <string name="gallery_stream">Stream</string>
+    <string name="gallery_stream_title">Stream mode</string>
+    <string name="gallery_stream_body">Tap a recording to play it straight from Telegram. Nothing is downloaded or saved on this phone.</string>
+    <string name="gallery_stream_lan">Also let other devices on this Wi-Fi watch</string>
+    <string name="gallery_stream_no_wifi">No Wi-Fi address found. Connect this phone to a Wi-Fi network.</string>
+    <string name="gallery_cannot_stream">This recording is not in Telegram yet and no longer on this phone.</string>
+    <string name="stream_title">Stream</string>
+    <string name="stream_loading">Opening the stream\u2026</string>
+    <string name="stream_error">Cannot stream this recording:</string>
+    <string name="stream_player_error">Playback error: %1$s</string>
+    <string name="stream_note">Playing as a stream. Only the part you watch is fetched, and nothing is saved on this phone.</string>
+    <string name="stream_lan_title">Watch on another device</string>
+    <string name="stream_lan_hint">Open this link in a browser on the same Wi-Fi. Anyone who has the link can watch while it is on. The link changes when BondCam restarts.</string>
+    <string name="stream_copy">Copy link</string>
+    <string name="stream_copied">Link copied</string>
+    <string name="settings_group_stream">Streaming</string>
+    <string name="settings_stream_lan">Stream on this Wi-Fi</string>
+    <string name="settings_stream_lan_sub">Other devices on the same Wi-Fi can watch recordings in a browser. Off by default. The phone itself can always stream.</string>
+    <string name="gallery_all_cameras">All cameras</string>
+    <string name="gallery_fetch_telegram">Fetch footage from Telegram</string>
+    <string name="gallery_fetching">Searching Telegram\u2026</string>
+    <string name="gallery_fetch_none">Nothing new in Telegram for this choice. Everything there is already listed here.</string>
+    <string name="gallery_fetch_no_group">Set up the Telegram group first (Settings, Groups and topics).</string>
+    <string name="gallery_fetch_error">Could not search Telegram:</string>
+    <string name="gallery_fetch_kept_note">Kept is a mark on this phone, so there is nothing to fetch from Telegram for it.</string>
+    <string name="gallery_from_telegram">From Telegram</string>
+    <string name="gallery_in_telegram">In Telegram</string>
+    <plurals name="gallery_fetch_found">
+        <item quantity="one">%d video found in Telegram that is not on this phone. Tap one to stream it.</item>
+        <item quantity="other">%d videos found in Telegram that are not on this phone. Tap one to stream them.</item>
+    </plurals>
 </resources>

@@ -121,4 +121,33 @@ interface TelegramGateway {
     suspend fun listForumTopics(chatId: Long): List<ForumTopic> = emptyList()
     suspend fun downloadMessageFile(chatId: Long, messageId: Long, onProgress: (done: Long, total: Long) -> Unit): String
     suspend fun messageEditOrSendDate(chatId: Long, messageId: Long): Long?
+
+    /**
+     * Opens the video of a message for reading in pieces, so it can be played while it is still in Telegram.
+     * Nothing is downloaded yet; [readStream] fetches only the bytes asked for.
+     */
+    suspend fun openStream(chatId: Long, messageId: Long): RemoteStream =
+        throw TelegramException.Unavailable("Streaming is not available in this build")
+
+    /**
+     * Video messages of a chat, newest first, optionally only those whose text matches [query] (a camera hashtag such as
+     * "#frontgate"; an empty query lists every video). At most [limit] results. Nothing is downloaded.
+     */
+    suspend fun searchVideos(chatId: Long, query: String, limit: Int): List<RemoteVideo> =
+        throw TelegramException.Unavailable("Searching Telegram is not available in this build")
+
+    /** Up to [count] bytes of an opened stream starting at [offset]. Fewer only at the end of the file. */
+    suspend fun readStream(fileHandle: Int, offset: Long, count: Int): ByteArray =
+        throw TelegramException.Unavailable("Streaming is not available in this build")
 }
+
+/** A video message found in a chat: enough to list it and to stream it, nothing is downloaded. */
+data class RemoteVideo(
+    val message: SentMessage,
+    val caption: String,
+    val sizeBytes: Long,
+    val durationSeconds: Int,
+)
+
+/** A Telegram video that can be read in pieces. [fileHandle] is valid for this Telegram session only. */
+data class RemoteStream(val fileHandle: Int, val sizeBytes: Long, val mimeType: String)

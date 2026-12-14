@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -413,8 +414,16 @@ fun GroupsScreen(onBot: () -> Unit, viewModel: TelegramViewModel = hiltViewModel
             }
             item { SectionTitle(R.string.groups_strategy) }
             items(TopicStrategy.entries) { s ->
+                // One topic per day for all cameras is 366 topics a year in total, however many cameras there are.
+                // The other choices grow with the number of cameras, so they are counted per camera.
+                val perYear = TopicNaming.estimatedTopicsPerYear(s, 1)
+                val estimate = if (s == TopicStrategy.DAY_ALL_CAMERAS) {
+                    pluralStringResource(R.plurals.groups_topics_year_total, perYear, perYear)
+                } else {
+                    pluralStringResource(R.plurals.groups_topics_year_per_camera, perYear, perYear)
+                }
                 RadioRow(
-                    label = stringResource(strategyLabel(s)) + " (~" + TopicNaming.estimatedTopicsPerYear(s, 1) + " " + stringResource(R.string.groups_topics_per_year) + ")",
+                    label = stringResource(strategyLabel(s)) + " (~" + estimate + ")",
                     selected = settings.topicStrategy == s,
                     onClick = { viewModel.setStrategy(s) },
                 )

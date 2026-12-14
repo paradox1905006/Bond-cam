@@ -1,5 +1,24 @@
 # Changelog
 
+## Stream from Telegram, camera filters, hiding navigation bar (app version unchanged: 1.3.0)
+- Stream mode in the Gallery can now fetch footage from Telegram. "Fetch footage from Telegram" searches the Telegram group for videos, lists the ones that are not on this phone under "From Telegram" (for example footage uploaded before a reinstall), and streams them directly when tapped. Nothing is downloaded.
+- In stream mode the filter chips are: All cameras, Kept, and one chip for every camera that is added, showing its saved name and the hashtag its footage was uploaded under (for example "Front Gate  #frontgate", "Back Yard  #backyard"). Choosing a camera filters the phone's list and asks Telegram for that hashtag (also the older #cam_ form). After the first fetch, changing the chip fetches again by itself. "Kept" is a mark on this phone, so it only filters the local list.
+- Footage that only exists in Telegram is played through the stream server with the id tg.<chat>.<message>.
+- The bottom navigation bar slides away while a list is scrolled down and comes back when it is scrolled up or another screen opens.
+- Tests: RemoteStreamIdTest.
+
+## v15.1 – Wording fix
+- Groups, Topic organization: "One topic per day for all cameras" now says "~366 topics per year in total" (it said "per camera", which was wrong because all cameras share one topic a day). The other choices still say "per camera", and a count of 1 reads "1 topic", not "1 topics".
+
+## v15.0 – Stream
+- Gallery: new Stream button. In stream mode, tap a recording to play it straight from Telegram without downloading it (a recording that is still on the phone plays from the phone). A recording's menu also has Stream. Only the part you watch is fetched, and seeking works.
+- How: the app runs a small HTTP server for itself (127.0.0.1) with Range support. The player reads from it, and each request is answered with exactly the bytes asked for, read from the phone or from Telegram (TDLib downloads the range, then reads it back). The first piece is ready quickly because the uploaded videos already have their index at the front (faststart).
+- Same Wi-Fi: a switch, off by default (Settings, Streaming, and in stream mode), lets other devices on the same Wi-Fi watch in a browser. The page address is shown and can be copied. It lists the recordings and plays them. The link contains a random word that changes whenever BondCam restarts, so it cannot be guessed. With the switch off the server only listens on this phone.
+- The server starts when something plays and stops about 30 seconds after the last viewer leaves, unless Wi-Fi sharing is on.
+- Cleartext HTTP is allowed only to 127.0.0.1 and localhost (network security config). Everything else stays encrypted-only.
+- Unchanged: records as .ts segments (safe against a crash or a power cut), remuxed and compressed to .mp4 with faststart for upload, so Telegram and browsers can stream them. Recording, compression and the upload queue are untouched.
+- Tests: StreamRangeTest (Range header parsing) and StreamServerTest (whole file, ranges, 404, 416, HEAD, the list page).
+
 ## v14.2 – One topic per day, camera hashtags
 - Telegram topics: one topic per day for all cameras is now the default ("2026-12-12 \u2022 All cameras"). A phone that still had the old default (one topic per camera per day) is moved to it once; picking another strategy in Groups and topics afterwards stays as picked. Existing topics are not touched; new uploads go to the day's shared topic.
 - Captions: each file has its camera's saved name as a hashtag ("Front Gate" gives #frontgate, "Back Yard" gives #backyard) on the first line, then Start, End and Duration on their own lines. The old #cam_front_gate tag is gone. The machine line used for restore is unchanged.
